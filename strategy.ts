@@ -104,6 +104,8 @@ export interface Params {
   targetCoins: number;
   paceSecs: number;
   probeSol: number;
+  heatMin: number;
+  heatScale: number;
   equityHalf: number;
   equityStop: number;
 }
@@ -182,6 +184,8 @@ export const DEFAULT_PARAMS: Params = {
   targetCoins: 24,
   paceSecs: 18_000,
   probeSol: 0.012,
+  heatMin: 0,
+  heatScale: 0.5,
   equityHalf: 8.2,
   equityStop: 7.2,
 };
@@ -405,7 +409,24 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
       // equity estimate for the drawdown guard
       let equity = Number(state.cash) / LAMPORTS;
       for (const mint of state.positions.keys()) equity += Math.max(0, liqValue(state, mint, batch));
-      const sizeScale = equity < p.equityStop ? 0 : equity < p.equityHalf ? 0.5 : 1;
+      let sizeScale = equity < p.equityStop ? 0 : equity < p.equityHalf ? 0.5 : 1;
+      // market-heat regime gate: share of recent coins that ever ran +50%
+      if (p.heatMin > 0 && sizeScale > 0) {
+        let judged = 0;
+        let hot = 0;
+        for (const t of tapes.values()) {
+          if (t.created === null || t.createPrice <= 0) continue;
+          const ageC = now - t.created;
+          if (ageC < 200 || ageC > 2000) continue;
+          judged++;
+          if (t.ath / t.createPrice >= 1.5) hot++;
+        }
+        if (judged >= 20) {
+          const heat = hot / judged;
+          if (heat < p.heatMin / 2) sizeScale = 0;
+          else if (heat < p.heatMin) sizeScale *= p.heatScale;
+        }
+      }
 
       // ---- exits ----
       for (const [mint, h] of held) {
