@@ -51,12 +51,27 @@ export interface Params {
   earlyMaxBigSell: number;
   earlyMinDevBuy: number;
   earlyMaxDevBuy: number;
+  earlyMaxChg10: number;
+  earlyMinNet30: number;
+  earlyLastBuy: boolean;
+  // --- pullback leg (proven coin, dip from ATH, renewed inflow) ---
+  pbMinAge: number;
+  pbMaxAge: number;
+  pbMinRq: number;
+  pbMaxRq: number;
+  pbDdMin: number;
+  pbDdMax: number;
+  pbMinHolders: number;
+  pbMinNet10: number;
+  pbMinBuyers30: number;
   // --- sizing ---
   initialSol: number;
   add1Sol: number;
   add1At: number;
   add2Sol: number;
   add2At: number;
+  addFlowMin: number;
+  beAfterTp1: boolean;
   maxStakeSol: number;
   maxExposureSol: number;
   maxMain: number;
@@ -109,11 +124,25 @@ export const DEFAULT_PARAMS: Params = {
   earlyMaxBigSell: 1e9,
   earlyMinDevBuy: 0,
   earlyMaxDevBuy: 1e9,
+  earlyMaxChg10: 10,
+  earlyMinNet30: -1e9,
+  earlyLastBuy: false,
+  pbMinAge: 100,
+  pbMaxAge: 3000,
+  pbMinRq: 8,
+  pbMaxRq: 35,
+  pbDdMin: 0.15,
+  pbDdMax: 0.35,
+  pbMinHolders: 15,
+  pbMinNet10: 0.2,
+  pbMinBuyers30: 4,
   initialSol: 0.06,
   add1Sol: 0.12,
   add1At: 0.12,
   add2Sol: 0.24,
   add2At: 0.3,
+  addFlowMin: -1e9,
+  beAfterTp1: false,
   maxStakeSol: 0.42,
   maxExposureSol: 2.2,
   maxMain: 5,
@@ -373,6 +402,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         const ret = cost > 0 ? value / cost - 1 : 0;
         let exit = h.exiting;
         if (!exit && ret <= -p.stopLoss) exit = true;
+        if (!exit && p.beAfterTp1 && h.tp1Done && ret < 0) exit = true;
         if (!exit && h.peakValue >= cost * (1 + p.trailArm) && value < h.peakValue * (1 - p.trail)) exit = true;
         if (!exit && flow(t, now, 10) < -p.fadeNetSol && ret < 0.05) exit = true;
         if (!exit && devSellNow.has(mint) && ret < 0.05) exit = true;
@@ -465,8 +495,33 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         ) {
           const w10 = winStats(t, now, 10);
           const w30 = winStats(t, now, 30);
-          if (w10.net >= p.earlyMinNet10 && w30.buyers >= p.earlyMinBuyers && w10.chg > 0) {
+          const lastTr = t.trades[t.trades.length - 1];
+          if (
+            w10.net >= p.earlyMinNet10 &&
+            w10.chg > 0 &&
+            w10.chg <= p.earlyMaxChg10 &&
+            w30.net >= p.earlyMinNet30 &&
+            w30.buyers >= p.earlyMinBuyers &&
+            (!p.earlyLastBuy || (lastTr !== undefined && lastTr.buy))
+          ) {
             cands.push({ mint, score: w10.net, early: true });
+            continue;
+          }
+        }
+        // pullback signal: proven coin dipping from its high with buyers returning
+        if (
+          age >= p.pbMinAge &&
+          age <= p.pbMaxAge &&
+          rqSol >= p.pbMinRq &&
+          rqSol <= p.pbMaxRq &&
+          ddAth >= p.pbDdMin &&
+          ddAth <= p.pbDdMax &&
+          holdersOf(t) >= p.pbMinHolders
+        ) {
+          const w10 = winStats(t, now, 10);
+          const w30 = winStats(t, now, 30);
+          if (w10.net >= p.pbMinNet10 && w30.buyers >= p.pbMinBuyers30 && w10.chg > -0.05) {
+            cands.push({ mint, score: w10.net + 0.5, early: false });
           }
         }
       }
@@ -495,6 +550,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           if (pos === undefined || curve === undefined || curve.complete) continue;
           const cost = Number(pos.cost_lamports) / LAMPORTS;
           const ret = cost > 0 ? h.lastValue / cost - 1 : 0;
+          if (flow(tapeOf(mint), now, 10) < p.addFlowMin) continue;
           let want = 0;
           if (h.stage === 0 && ret >= p.add1At) want = p.add1Sol;
           else if (h.stage === 1 && ret >= p.add2At) want = p.add2Sol;
