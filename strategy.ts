@@ -79,6 +79,8 @@ export interface Params {
   add2At: number;
   addFlowMin: number;
   beAfterTp1: boolean;
+  accMinRet: number;
+  accFlowMin: number;
   maxStakeSol: number;
   maxExposureSol: number;
   maxMain: number;
@@ -157,6 +159,8 @@ export const DEFAULT_PARAMS: Params = {
   add2At: 0.3,
   addFlowMin: -1e9,
   beAfterTp1: false,
+  accMinRet: 1e9,
+  accFlowMin: -1e9,
   maxStakeSol: 0.42,
   maxExposureSol: 2.2,
   maxMain: 5,
@@ -612,10 +616,16 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           if (pos === undefined || curve === undefined || curve.complete) continue;
           const cost = Number(pos.cost_lamports) / LAMPORTS;
           const ret = cost > 0 ? h.lastValue / cost - 1 : 0;
-          if (flow(tapeOf(mint), now, 10) < p.addFlowMin) continue;
+          const fl = flow(tapeOf(mint), now, 10);
+          if (fl < p.addFlowMin) continue;
           let want = 0;
           if (h.stage === 0 && ret >= p.add1At) want = p.add1Sol;
           else if (h.stage >= 1 && ret >= p.add2At) want = p.add2Sol;
+          // accumulation: keep buying cap-sized chunks while the position holds
+          // up and inflow continues, until the stake target is reached
+          if (want <= 0 && ret >= p.accMinRet && fl >= p.accFlowMin && h.invested < p.maxStakeSol) {
+            want = p.maxStakeSol - h.invested;
+          }
           if (want <= 0) continue;
           const capSol = Number(state.maxBuyLamports(mint)) / LAMPORTS;
           let amount = Math.min(capSol * 0.97, want * sizeScale, p.maxStakeSol - h.invested, p.maxExposureSol - exposure, free - tx);
