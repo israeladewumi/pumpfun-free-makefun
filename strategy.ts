@@ -46,6 +46,11 @@ export interface Params {
   earlyMinNet10: number;
   earlyMinBuyers: number;
   earlyMaxBundle: number;
+  earlyMaxRunup: number;
+  earlyMinHolders: number;
+  earlyMaxBigSell: number;
+  earlyMinDevBuy: number;
+  earlyMaxDevBuy: number;
   // --- sizing ---
   initialSol: number;
   add1Sol: number;
@@ -99,6 +104,11 @@ export const DEFAULT_PARAMS: Params = {
   earlyMinNet10: 0.4,
   earlyMinBuyers: 3,
   earlyMaxBundle: 3,
+  earlyMaxRunup: 10,
+  earlyMinHolders: 0,
+  earlyMaxBigSell: 1e9,
+  earlyMinDevBuy: 0,
+  earlyMaxDevBuy: 1e9,
   initialSol: 0.06,
   add1Sol: 0.12,
   add1At: 0.12,
@@ -143,6 +153,9 @@ interface Trade {
 interface Tape {
   created: number | null;
   creator: string;
+  createPrice: number;
+  devBuy: number;
+  maxSell: number;
   trades: Trade[];
   ath: number;
   bundleBuyers: Set<string>;
@@ -179,6 +192,9 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
       t = {
         created: null,
         creator: '',
+        createPrice: 0,
+        devBuy: 0,
+        maxSell: 0,
         trades: [],
         ath: 0,
         bundleBuyers: new Set(),
@@ -299,6 +315,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           const t = tapeOf(e.mint);
           t.created = e.slot;
           t.creator = e.creator;
+          t.createPrice = Number(e.virtual_quote_reserves) / Number(e.virtual_token_reserves);
         } else if (e.event === 'TradeEvent') {
           const t = tapeOf(e.mint);
           const sol = Number(e.sol_amount) / LAMPORTS;
@@ -306,6 +323,8 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           t.trades.push({ slot: e.slot, buy: e.is_buy, sol, user: e.user, price });
           t.netByUser.set(e.user, (t.netByUser.get(e.user) ?? 0) + (e.is_buy ? sol : -sol));
           if (price > t.ath) t.ath = price;
+          if (!e.is_buy && sol > t.maxSell) t.maxSell = sol;
+          if (t.created !== null && e.slot === t.created && e.is_buy && e.user === t.creator) t.devBuy += sol;
           if (t.created !== null && e.slot === t.created && e.is_buy && e.user !== t.creator) t.bundleBuyers.add(e.user);
           if (!e.is_buy && e.user === t.creator && sol >= p.devSellSol) {
             t.devSoldBig = true;
@@ -431,7 +450,19 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           }
         }
         // early-believer signal
-        if (age >= 2 && age <= p.earlyMaxAge && rqSol >= p.earlyMinRq && rqSol <= p.earlyMaxRq && !t.devSoldBig && t.bundleBuyers.size <= p.earlyMaxBundle) {
+        if (
+          age >= 2 &&
+          age <= p.earlyMaxAge &&
+          rqSol >= p.earlyMinRq &&
+          rqSol <= p.earlyMaxRq &&
+          !t.devSoldBig &&
+          t.bundleBuyers.size <= p.earlyMaxBundle &&
+          t.maxSell <= p.earlyMaxBigSell &&
+          t.devBuy >= p.earlyMinDevBuy &&
+          t.devBuy <= p.earlyMaxDevBuy &&
+          (t.createPrice <= 0 || price / t.createPrice - 1 <= p.earlyMaxRunup) &&
+          holdersOf(t) >= p.earlyMinHolders
+        ) {
           const w10 = winStats(t, now, 10);
           const w30 = winStats(t, now, 30);
           if (w10.net >= p.earlyMinNet10 && w30.buyers >= p.earlyMinBuyers && w10.chg > 0) {
