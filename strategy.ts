@@ -54,6 +54,11 @@ export interface Params {
   earlyMaxChg10: number;
   earlyMinNet30: number;
   earlyLastBuy: boolean;
+  earlyMinTrades: number;
+  earlyBuyShareMin: number;
+  earlyBuyShareMax: number;
+  earlyMinRunup: number;
+  earlyMinFirstExtBuy: number;
   // --- pullback leg (proven coin, dip from ATH, renewed inflow) ---
   pbMinAge: number;
   pbMaxAge: number;
@@ -127,6 +132,11 @@ export const DEFAULT_PARAMS: Params = {
   earlyMaxChg10: 10,
   earlyMinNet30: -1e9,
   earlyLastBuy: false,
+  earlyMinTrades: 0,
+  earlyBuyShareMin: 0,
+  earlyBuyShareMax: 1,
+  earlyMinRunup: -1e9,
+  earlyMinFirstExtBuy: 0,
   pbMinAge: 100,
   pbMaxAge: 3000,
   pbMinRq: 8,
@@ -185,6 +195,9 @@ interface Tape {
   createPrice: number;
   devBuy: number;
   maxSell: number;
+  firstExtBuy: number;
+  buySolTot: number;
+  sellSolTot: number;
   trades: Trade[];
   ath: number;
   bundleBuyers: Set<string>;
@@ -224,6 +237,9 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         createPrice: 0,
         devBuy: 0,
         maxSell: 0,
+        firstExtBuy: -1,
+        buySolTot: 0,
+        sellSolTot: 0,
         trades: [],
         ath: 0,
         bundleBuyers: new Set(),
@@ -353,6 +369,10 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           t.netByUser.set(e.user, (t.netByUser.get(e.user) ?? 0) + (e.is_buy ? sol : -sol));
           if (price > t.ath) t.ath = price;
           if (!e.is_buy && sol > t.maxSell) t.maxSell = sol;
+          if (e.is_buy) {
+            t.buySolTot += sol;
+            if (e.user !== t.creator && t.firstExtBuy < 0) t.firstExtBuy = sol;
+          } else t.sellSolTot += sol;
           if (t.created !== null && e.slot === t.created && e.is_buy && e.user === t.creator) t.devBuy += sol;
           if (t.created !== null && e.slot === t.created && e.is_buy && e.user !== t.creator) t.bundleBuyers.add(e.user);
           if (!e.is_buy && e.user === t.creator && sol >= p.devSellSol) {
@@ -491,7 +511,13 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           t.devBuy >= p.earlyMinDevBuy &&
           t.devBuy <= p.earlyMaxDevBuy &&
           (t.createPrice <= 0 || price / t.createPrice - 1 <= p.earlyMaxRunup) &&
-          holdersOf(t) >= p.earlyMinHolders
+          (t.createPrice <= 0 || price / t.createPrice - 1 >= p.earlyMinRunup) &&
+          holdersOf(t) >= p.earlyMinHolders &&
+          t.trades.length >= p.earlyMinTrades &&
+          t.firstExtBuy >= p.earlyMinFirstExtBuy &&
+          (t.buySolTot + t.sellSolTot <= 0 ||
+            (t.buySolTot / (t.buySolTot + t.sellSolTot) >= p.earlyBuyShareMin &&
+              t.buySolTot / (t.buySolTot + t.sellSolTot) <= p.earlyBuyShareMax))
         ) {
           const w10 = winStats(t, now, 10);
           const w30 = winStats(t, now, 30);
