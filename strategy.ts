@@ -59,6 +59,8 @@ export interface Params {
   earlyBuyShareMax: number;
   earlyMinRunup: number;
   earlyMinFirstExtBuy: number;
+  earlyScoreMin: number;
+  earlyScoreMode: boolean;
   // --- pullback leg (proven coin, dip from ATH, renewed inflow) ---
   pbMinAge: number;
   pbMaxAge: number;
@@ -137,6 +139,8 @@ export const DEFAULT_PARAMS: Params = {
   earlyBuyShareMax: 1,
   earlyMinRunup: -1e9,
   earlyMinFirstExtBuy: 0,
+  earlyScoreMin: 0,
+  earlyScoreMode: false,
   pbMinAge: 100,
   pbMaxAge: 3000,
   pbMinRq: 8,
@@ -500,7 +504,39 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           }
         }
         // early-believer signal
-        if (
+        if (p.earlyScoreMode) {
+          if (
+            age >= 2 &&
+            age <= p.earlyMaxAge &&
+            rqSol >= p.earlyMinRq &&
+            rqSol <= p.earlyMaxRq &&
+            !t.devSoldBig &&
+            t.bundleBuyers.size <= p.earlyMaxBundle
+          ) {
+            const w10 = winStats(t, now, 10);
+            const w30 = winStats(t, now, 30);
+            const lastTr = t.trades[t.trades.length - 1];
+            if (w10.net >= p.earlyMinNet10 && w30.buyers >= p.earlyMinBuyers && w10.chg > 0 && lastTr !== undefined && lastTr.buy) {
+              const holders = holdersOf(t);
+              const runup = t.createPrice > 0 ? price / t.createPrice - 1 : 0;
+              const buyShare = t.buySolTot + t.sellSolTot > 0 ? t.buySolTot / (t.buySolTot + t.sellSolTot) : 0;
+              let score = 0;
+              score += Math.min(holders, 10) * 0.6;
+              score += Math.min(t.trades.length, 12) * 0.35;
+              score += w30.buyers * 0.5;
+              score += Math.min(w10.net, 3) * 0.8;
+              if (buyShare >= 0.65 && buyShare <= 0.92) score += 1.5;
+              if (runup >= 0.25 && runup <= 1.5) score += 1.2;
+              if (t.firstExtBuy >= 0.3) score += 1.0;
+              if (rqSol >= 2 && rqSol <= 10) score += 0.8;
+              if (w10.chg >= 0.05 && w10.chg <= 0.6) score += 0.8;
+              if (t.devBuy >= 0.1 && t.devBuy <= 2.5) score += 0.7;
+              if (t.maxSell <= 0.3) score += 0.5;
+              if (score >= p.earlyScoreMin) cands.push({ mint, score, early: true });
+              continue;
+            }
+          }
+        } else if (
           age >= 2 &&
           age <= p.earlyMaxAge &&
           rqSol >= p.earlyMinRq &&
@@ -579,7 +615,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           if (flow(tapeOf(mint), now, 10) < p.addFlowMin) continue;
           let want = 0;
           if (h.stage === 0 && ret >= p.add1At) want = p.add1Sol;
-          else if (h.stage === 1 && ret >= p.add2At) want = p.add2Sol;
+          else if (h.stage >= 1 && ret >= p.add2At) want = p.add2Sol;
           if (want <= 0) continue;
           const capSol = Number(state.maxBuyLamports(mint)) / LAMPORTS;
           let amount = Math.min(capSol * 0.97, want * sizeScale, p.maxStakeSol - h.invested, p.maxExposureSol - exposure, free - tx);
