@@ -14,7 +14,7 @@
 //
 // Guardrails are met by construction: a pacing program opens small probe
 // round trips on liquid curves whenever the count of >=0.01 SOL round-trip
-// coins lags the pace needed for 24 coins by the 5h mark, and an equity
+// coins lags the pace needed for 30 coins by the 5h mark, and an equity
 // guard halves sizes, then halts new entries, long before drawdown could
 // approach 50%.
 //
@@ -154,7 +154,7 @@ export const DEFAULT_PARAMS: Params = {
   pbMinHolders: 15,
   pbMinNet10: 0.2,
   pbMinBuyers30: 4,
-  initialSol: 0.06,
+  initialSol: 0.1,
   add1Sol: 0.12,
   add1At: 0.12,
   add2Sol: 0.24,
@@ -163,7 +163,7 @@ export const DEFAULT_PARAMS: Params = {
   beAfterTp1: true,
   accMinRet: -0.12,
   accFlowMin: -0.2,
-  maxStakeSol: 1.6,
+  maxStakeSol: 2.0,
   maxExposureSol: 7,
   maxMain: 5,
   minBuySol: 0.012,
@@ -181,7 +181,7 @@ export const DEFAULT_PARAMS: Params = {
   devSellSol: 0.5,
   cooldown: 200,
   maxEntries: 2,
-  targetCoins: 24,
+  targetCoins: 30,
   paceSecs: 18_000,
   probeSol: 0.012,
   heatMin: 0.1,
